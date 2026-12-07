@@ -541,7 +541,7 @@ local MX = {}
 do
     local BASE = "https://raw.githubusercontent.com/yuewny/MX/main/VD/"
     local FOLDER = "MXHUB/VD"
-    local NAMES = {"AssistFree", "AutoDisarm", "Emote", "Heal", "KillerAbilities", "KillerESP", "Perks", "Pumpkin", "ToF", "SpearPreview", "Tracker", "TrapESP"}
+    local NAMES = {"AssistFree", "AutoDisarm", "Emote", "Extras", "Heal", "KillerAbilities", "KillerESP", "LowGfx", "ParryZone", "Perks", "ToF", "SpearPreview", "Tracker", "TrapESP"}
     local results, pending = {}, {}
     local canFile = type(writefile) == "function" and type(readfile) == "function" and type(isfile) == "function"
     if canFile and type(makefolder) == "function" and type(isfolder) == "function" then
@@ -788,6 +788,93 @@ do
         return N
     end)()
 
+    do
+        local actions, actionsScan = nil, 0
+        local function findActions(character)
+            if actions and rawget(actions, "character") == character and type(rawget(actions, "state")) == "table" then
+                return actions
+            end
+            actions = nil
+            if type(getgc) ~= "function" or os.clock() - actionsScan < 1 then
+                return nil
+            end
+            actionsScan = os.clock()
+            for _, obj in ipairs(getgc(true)) do
+                if type(obj) == "table" and rawget(obj, "character") == character and type(rawget(obj, "state")) == "table"
+                    and rawget(obj, "prompts") ~= nil and rawget(obj, "humanoidRootPart") ~= nil and rawget(obj, "script") ~= nil then
+                    actions = obj
+                    return obj
+                end
+            end
+            return nil
+        end
+
+        function _G.MX.IsRepairing()
+            local character = localPlayer.Character
+            local gate = character and character:FindFirstChild("CheckInterractable")
+            return gate ~= nil and gate:GetAttribute("isRepairing") == true
+        end
+
+        function _G.MX.LeaveGen()
+            local character = localPlayer.Character
+            local gate = character and character:FindFirstChild("CheckInterractable")
+            if not (gate and gate:GetAttribute("isRepairing") == true) then
+                return false
+            end
+            local root = character:FindFirstChild("HumanoidRootPart")
+            local humanoid = character:FindFirstChildOfClass("Humanoid")
+            local obj = findActions(character)
+            local stopped = false
+            if obj then
+                stopped = pcall(function()
+                    obj:stopRepair()
+                end)
+            end
+            if not stopped or gate:GetAttribute("isRepairing") == true then
+                local point = obj and obj.state and obj.state.currentRepairPoint
+                if not point and root then
+                    local bestDist = 20
+                    for _, candidate in ipairs(CollectionService:GetTagged("GeneratorPoint")) do
+                        if candidate:IsA("BasePart") then
+                            local dist = (candidate.Position - root.Position).Magnitude
+                            if dist < bestDist then
+                                point, bestDist = candidate, dist
+                            end
+                        end
+                    end
+                end
+                local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+                local generator = remotes and remotes:FindFirstChild("Generator")
+                local repairEvent = generator and generator:FindFirstChild("RepairEvent")
+                if point and repairEvent then
+                    pcall(function()
+                        repairEvent:FireServer(point, false, nil, gate:GetAttribute("RepairRequestId"), character)
+                    end)
+                end
+                pcall(function()
+                    gate:SetAttribute("isRepairing", false)
+                end)
+            end
+            if root and root.Parent then
+                pcall(function()
+                    CollectionService:RemoveTag(root, "doing action")
+                    root.Anchored = false
+                end)
+            end
+            if humanoid then
+                humanoid.AutoRotate = true
+            end
+            pcall(function()
+                local promptGui = playerGui:FindFirstChild("SkillCheckPromptGui")
+                local check = promptGui and promptGui:FindFirstChild("Check")
+                if check then
+                    check.Visible = false
+                end
+            end)
+            return true
+        end
+    end
+
     local tbl5 = {
         ["122812055447896"] = "Veil lunge",
         ["133963973694098"] = "Mayers Basic",
@@ -836,7 +923,7 @@ do
         ParrySafety = false,
         ParryAggressive = false,
         ParryCircle = true,
-        ParryRadius = 15,
+        ParryRadius = 10,
         ParryFace = 0.35,
         AutoCrouch = false,
         Ignored_Skills = {},
@@ -924,10 +1011,6 @@ do
 
         if checkInterractable then
             if checkInterractable:GetAttribute("isVaulting") == true then
-                return false
-            end
-
-            if checkInterractable:GetAttribute("isRepairing") == true then
                 return false
             end
 
@@ -1049,12 +1132,12 @@ do
             return false
         end
         local root = character:FindFirstChild("HumanoidRootPart")
-        if root and CollectionService:HasTag(root, "doing action") then
+        if root and CollectionService:HasTag(root, "doing action") and not _G.MX.IsRepairing() then
             return false
         end
         local busy = character:FindFirstChild("CheckInterractable")
         if busy then
-            for _, name in ipairs({"isVaulting", "isSliding", "isDroppingPallet", "isRepairing", "isHealing", "isUnhooking", "isExiting"}) do
+            for _, name in ipairs({"isVaulting", "isSliding", "isDroppingPallet", "isHealing", "isUnhooking", "isExiting"}) do
                 if busy:GetAttribute(name) then
                     return false
                 end
@@ -1159,6 +1242,10 @@ do
     ExecuteParry = function(killerRoot)
         if _G.MX.State.ParryCooldown then
             return false
+        end
+
+        if _G.MX.LeaveGen then
+            pcall(_G.MX.LeaveGen)
         end
 
         local now = os.clock()
@@ -1689,7 +1776,7 @@ do
     _G.MX.InfinityZoom = {Enabled = false}
     _G.MX.StretchRes = {Enabled = false, Amount = 0.67, Conn = nil}
     _G.MX.CameraFOV = {Enabled = false, Value = 90, Connection = nil}
-    _G.MX.Auto = {SkillCheck = false, AntiTrap = false, SkillCheckMode = "Legit", TrapMode = "Perfect"}
+    _G.MX.Auto = {SkillCheck = false, AntiTrap = false, SkillCheckMode = "Perfect", TrapMode = "Perfect"}
     _G.MX.MapPredict = {Enabled = false}
     _G.MX.KillerPerks = {Enabled = false, Gui = nil, Minimized = false}
 
@@ -1706,7 +1793,7 @@ do
     _G.MX.State.busy = false
     _G.MX.State.RandomMode_IsNormal = false
     _G.MX.Connections = {SkillHeartbeat = nil}
-    _G.MX.Speed = {Enabled = false, Value = 0.1, Connection = nil, Loop = nil}
+    _G.MX.Speed = {Enabled = false, Percent = 3, Connection = nil, Loop = nil}
     _G.MX.AutoRun = {PC = false, Mobile = false, MobileThread = nil}
 
     tbl = {
@@ -2239,248 +2326,17 @@ do
         end))
     end
 
-    local function fn16(arg, arg2, arg3)
-        table.insert(_G.MX.LowGFX.Saved, {obj = arg, kind = arg2, extra = arg3})
-    end
-
-    local function isOurs(inst)
-        local node = inst
-        while node and node ~= workspace and node ~= game do
-            if string.sub(node.Name, 1, 5) == "MXHUB" then
-                return true
-            end
-            node = node.Parent
-        end
-        return false
-    end
-
-    local function inAvatar(inst)
-        local model = inst:FindFirstAncestorWhichIsA("Model")
-        while model and model ~= workspace do
-            if model:FindFirstChildOfClass("Humanoid") then
-                return true
-            end
-            local parent = model.Parent
-            model = parent and parent:FindFirstAncestorWhichIsA("Model")
-        end
-        return false
-    end
-
-    LowGFX_ProcessOne = function(arg)
-        if not _G.MX.LowGFX.Enabled or not arg then
-            return
-        end
-        local lowGFX = _G.MX.LowGFX
-
-        local isEffect = arg:IsA("ParticleEmitter") or arg:IsA("Smoke") or arg:IsA("Explosion") or arg:IsA("Sparkles") or arg:IsA("Fire")
-            or arg:IsA("Trail") or arg:IsA("Beam") or arg:IsA("Light")
-
-        if isEffect then
-            if lowGFX.Particles and arg.Enabled ~= false and not isOurs(arg) then
-                fn16(arg, "Particle", true)
-                arg.Enabled = false
-            end
-            return
-        end
-
-        if arg:IsA("ForceField") then
-            if arg.Visible then
-                fn16(arg, "Visible", true)
-                arg.Visible = false
-            end
-            return
-        end
-
-        if lowGFX.VisualEffects and (arg:IsA("BloomEffect") or arg:IsA("BlurEffect") or arg:IsA("DepthOfFieldEffect") or arg:IsA("SunRaysEffect") or arg:IsA("ColorCorrectionEffect")) and arg.Enabled ~= false then
-            fn16(arg, "VFX", true)
-            arg.Enabled = false
-            return
-        end
-
-        if lowGFX.Sky and (arg:IsA("Sky") or arg:IsA("Atmosphere") or arg:IsA("Clouds")) then
-            fn16(arg, "Detach", arg.Parent)
-            arg.Parent = nil
-            return
-        end
-
-        local isPart = arg:IsA("BasePart")
-        local isSkin = arg:IsA("Decal") or arg:IsA("Texture") or arg:IsA("SpecialMesh") or arg:IsA("SurfaceAppearance")
-        if not (isPart or isSkin) or isOurs(arg) or inAvatar(arg) then
-            return
-        end
-
-        if lowGFX.Parts and isPart and arg.Material ~= Enum.Material.SmoothPlastic then
-            fn16(arg, "Part", arg.Material)
-            arg.Material = Enum.Material.SmoothPlastic
-        end
-
-        if lowGFX.Textures then
-            if (arg:IsA("Decal") or arg:IsA("Texture")) and arg.Texture ~= "" then
-                fn16(arg, "Texture", arg.Texture)
-                arg.Texture = ""
-            elseif arg:IsA("MeshPart") and arg.TextureID ~= "" then
-                fn16(arg, "MeshTexture", arg.TextureID)
-                arg.TextureID = ""
-            elseif arg:IsA("SpecialMesh") and arg.TextureId ~= "" then
-                fn16(arg, "MeshTexture", arg.TextureId)
-                arg.TextureId = ""
-            elseif arg:IsA("SurfaceAppearance") then
-                fn16(arg, "Detach", arg.Parent)
-                arg.Parent = nil
-            end
-        end
-
-        if lowGFX.Parts and isPart and arg.CastShadow then
-            fn16(arg, "Shadow", true)
-            arg.CastShadow = false
-        end
-    end
-
     ApplyLowGFX = function()
-        if not _G.MX.LowGFX.Enabled then
-            return
-        end
-        local tbl6 = {workspace, game:GetService("Lighting")}
-        local v4, v5, v6 = ipairs(tbl6)
-        local v7 = v6
-        local v8 = v4
-        local v9 = v5
-
-        while true do
-            local v10, v11 = v8(v9, v7)
-            if v10 == nil then
-                break
-            end
-            local descendants = v11:GetDescendants()
-
-            for i, descendant in ipairs(descendants) do
-                if i % 250 == 0 then
-                    task.wait()
-                end
-
-                LowGFX_ProcessOne(descendant)
-            end
-
-            v7 = v10
-        end
-    end
-
-    RestoreLowGFX = function()
-        for i, v4 in ipairs(_G.MX.LowGFX.Saved) do
-            local obj = v4.obj
-
-            if v4.kind == "Detach" then
-                pcall(function()
-                    obj.Parent = v4.extra
-                end)
-            elseif obj and obj.Parent then
-                pcall(function()
-                    if v4.kind == "Part" then
-                        obj.Material = v4.extra
-                    elseif v4.kind == "Texture" then
-                        obj.Texture = v4.extra
-                    elseif v4.kind == "MeshTexture" then
-                        if obj:IsA("MeshPart") then
-                            obj.TextureID = v4.extra
-                        else
-                            obj.TextureId = v4.extra
-                        end
-                    elseif v4.kind == "Shadow" then
-                        obj.CastShadow = v4.extra
-                    elseif v4.kind == "Visible" then
-                        obj.Visible = v4.extra
-                    else
-                        obj.Enabled = v4.extra
-                    end
-                end)
-            end
-        end
-
-        table.clear(_G.MX.LowGFX.Saved)
-    end
-
-    local skyDome, skyFollow, savedLighting
-
-    local function setBlueSky(on)
-        local lighting = game:GetService("Lighting")
-        if skyFollow then
-            skyFollow:Disconnect()
-            skyFollow = nil
-        end
-        if skyDome then
-            skyDome:Destroy()
-            skyDome = nil
-        end
-        if on then
-            savedLighting = savedLighting or {
-                GlobalShadows = lighting.GlobalShadows,
-                FogEnd = lighting.FogEnd,
-                Ambient = lighting.Ambient,
-                OutdoorAmbient = lighting.OutdoorAmbient,
-                Brightness = lighting.Brightness,
-            }
-            lighting.GlobalShadows = false
-            lighting.FogEnd = 1e9
-            lighting.Ambient = Color3.fromRGB(170, 170, 170)
-            lighting.OutdoorAmbient = Color3.fromRGB(170, 170, 170)
-            lighting.Brightness = 2
-            skyDome = Instance.new("Part")
-            skyDome.Name = "MXHUB_SkyDome"
-            skyDome.Anchored = true
-            skyDome.CanCollide = false
-            skyDome.CanTouch = false
-            skyDome.CanQuery = false
-            skyDome.CastShadow = false
-            skyDome.Material = Enum.Material.Neon
-            skyDome.Color = Color3.fromRGB(90, 185, 255)
-            skyDome.Size = Vector3.new(1800, 1800, 1800)
-            local mesh = Instance.new("SpecialMesh")
-            mesh.MeshType = Enum.MeshType.Sphere
-            mesh.Scale = Vector3.new(-1, 1, 1)
-            mesh.Parent = skyDome
-            skyDome.Parent = workspace
-            skyFollow = MXTrack(RunService.RenderStepped:Connect(function()
-                local cam = workspace.CurrentCamera
-                if cam and skyDome then
-                    skyDome.CFrame = CFrame.new(cam.CFrame.Position)
-                end
-            end))
-        elseif savedLighting then
-            for key, value in pairs(savedLighting) do
-                lighting[key] = value
-            end
-            savedLighting = nil
+        if _G.MX.LowGfx then
+            _G.MX.LowGfx.rescan()
         end
     end
 
     ToggleLowGFX = function(enabled)
         _G.MX.LowGFX.Enabled = enabled
-        setBlueSky(enabled)
-
-        if enabled then
-            task.spawn(ApplyLowGFX)
-
-        else
-            RestoreLowGFX()
-
+        if _G.MX.LowGfx then
+            _G.MX.LowGfx.toggle(enabled)
         end
-    end
-
-    lib.API.Track(function()
-        setBlueSky(false)
-        RestoreLowGFX()
-    end)
-
-    if not _G.MX.LowGFX.StreamConn then
-        _G.MX.LowGFX.StreamConn = MXTrack(workspace.DescendantAdded:Connect(function(descendant)
-            if not _G.MX.LowGFX.Enabled then
-                return
-            end
-
-            task.defer(function()
-                LowGFX_ProcessOne(descendant)
-            end)
-        end))
     end
 
     CreateSpectatorUI = function()
@@ -2643,14 +2499,10 @@ do
             ReapplyPerformanceDelayed()
 
             if _G.MX.LowGFX.Enabled then
-                table.clear(_G.MX.LowGFX.Saved)
                 task.wait(1.5)
                 ApplyLowGFX()
                 task.wait(2.5)
-
-                if _G.MX.LowGFX.Enabled then
-                    ApplyLowGFX()
-                end
+                ApplyLowGFX()
             end
         end
     end))
@@ -3039,6 +2891,8 @@ do
         return true
     end
 
+    _G.MX.PressSkill = fn24
+
     fn7 = function()
         if _G.MX.Connections.SkillHeartbeat then
             _G.MX.Connections.SkillHeartbeat:Disconnect()
@@ -3046,13 +2900,16 @@ do
         end
 
         _G.MX.Connections.SkillHeartbeat = MXTrack(RunService.Heartbeat:Connect(function()
-            local forced = os.clock() < (_G.MX.State.ForceSkillUntil or 0)
-            if not (_G.MX.Auto.SkillCheck or forced) or _G.MX.State.busy then
+            if not _G.MX.Auto.SkillCheck or _G.MX.State.busy then
                 return
             end
 
             local ownChar = localPlayer.Character
             if ownChar and ownChar:GetAttribute("Trapped") == true then
+                return
+            end
+            local ownGate = ownChar and ownChar:FindFirstChild("CheckInterractable")
+            if ownGate and ownGate:GetAttribute("isHealing") == true then
                 return
             end
             local skillCheckPromptGui = playerGui:FindFirstChild("SkillCheckPromptGui")
@@ -3087,7 +2944,7 @@ do
                 local goalRot = goal.Rotation % 360
                 local st = _G.MX.State.SkillTrack
                 if not st or st.check ~= check or math.abs(st.goal - goalRot) > 0.5 then
-                    st = {check = check, goal = goalRot, last = nil, lastT = now, vel = 277, dt = 1 / 60, fired = false}
+                    st = {check = check, goal = goalRot, last = nil, lastT = now, born = now, vel = 277, dt = 1 / 60, fired = false, firedAt = 0, tries = 0}
                     _G.MX.State.SkillTrack = st
                 end
                 if st.last then
@@ -3100,18 +2957,30 @@ do
                 end
                 st.last, st.lastT = rot, now
 
+                local instant = mode == "Instant"
+
+                if st.fired and instant and st.tries < 2 and now - st.firedAt >= 0.3 then
+                    st.fired = false
+                end
+
                 if not st.fired then
                     local rel = (rot - goalRot) % 360
                     local remaining = (goalRot + center - rot) % 360
                     local lead = st.dt * 1.5 + 0.01
                     local inWindow = rel >= lo and rel <= hi
-                    local missedGreat = mode == "Legit" and rel > hi and rel <= 150
-                    if inWindow or missedGreat or (remaining <= st.vel * lead and remaining < 90 and rel < center) then
+                    local reachable = rel >= lo - 6 and rel <= hi + 34
+                    local settled = now - st.born >= 0.5
+                    if (instant and settled) or inWindow or reachable or (remaining <= st.vel * lead and remaining < 90 and rel < center) then
                         st.fired = true
+                        st.firedAt = now
+                        st.tries = st.tries + 1
                         _G.MX.State.busy = true
                         task.spawn(function()
+                            line.Rotation = goal.Rotation + center
                             fn24()
-                            task.wait(0.08)
+                            RunService.Heartbeat:Wait()
+                            RunService.Heartbeat:Wait()
+                            task.wait(instant and 0.02 or 0.08)
                             _G.MX.State.busy = false
                         end)
                     end
@@ -3390,6 +3259,7 @@ do
             if sample and sample.vel and sample.age and os.clock() - sample.age < 0.3 then
                 flatVel = Vector3.new(sample.vel.X, 0, sample.vel.Z)
             end
+            flatVel = flatVel * math.clamp(_G.MX.AimConfig.Veil_LeadMultiplier or 1, 0, 3)
             local vy = airborne and vel.Y or 0
             local worldG = workspace.Gravity
             local renderedAt = model:GetAttribute("VeilRenderedAt")
@@ -3759,7 +3629,7 @@ do
                 end
 
                 local tof = _G.MX.ToF
-                if tof and v8 == "FireServer" and arg == tof.remote then
+                if tof and v8 == "FireServer" and (arg == tof.remote or (arg.Name == "Fire" and arg.Parent and arg.Parent.Name == "Twist of Fate")) then
                     local ok, a1, a2, a3 = pcall(tof.onFire, ...)
                     if ok then
                         if a1 == false then
@@ -4446,30 +4316,6 @@ do
             DrawCrosshair()
         end
 
-        if _G.MX.Speed.Enabled then
-            local character = localPlayer.Character
-
-            if character then
-                local humanoid = character:FindFirstChildOfClass("Humanoid")
-
-                if humanoid then
-                    local moveDirection = humanoid.MoveDirection
-
-                    if moveDirection.Magnitude > 0 then
-                        local humanoidRootPart = character:FindFirstChild("HumanoidRootPart")
-
-                        if humanoidRootPart then
-                            local n = (_G.MX.Speed.Value - 0.1) * 10
-
-                            if n > 0 then
-                                humanoidRootPart.CFrame = humanoidRootPart.CFrame + moveDirection * n * deltaTime
-                            end
-                        end
-                    end
-                end
-            end
-        end
-
         if _G.MX.Moonwalk.Enabled then
             local character = localPlayer.Character
             local humanoidRootPart = character and character:FindFirstChild("HumanoidRootPart")
@@ -4569,84 +4415,6 @@ do
     local n = 0
 
     MXTrack(RunService.Heartbeat:Connect(function()
-        if _G.MX.ParryConfig.ParryCircle and _G.MX.ParryConfig.AutoParry then
-            local character = localPlayer.Character
-            local humanoidRootPart = character and character:FindFirstChild("HumanoidRootPart")
-
-            if humanoidRootPart then
-                local ring = _G.MX.State.AutoParryAdornment
-                if not ring or ring.Parent ~= humanoidRootPart then
-                    if ring then ring:Destroy() end
-                    if _G.MX.State.AutoParryGlow then _G.MX.State.AutoParryGlow:Destroy() end
-                    ring = Instance.new("CylinderHandleAdornment")
-                    ring.Name = "AutoParryCircleESP"
-                    ring.Height = 0.04
-                    ring.Transparency = 0.25
-                    ring.Adornee = humanoidRootPart
-                    ring.ZIndex = 2
-                    ring.AlwaysOnTop = false
-                    ring.Parent = humanoidRootPart
-                    local glow = Instance.new("CylinderHandleAdornment")
-                    glow.Name = "AutoParryCircleGlow"
-                    glow.Height = 0.02
-                    glow.Adornee = humanoidRootPart
-                    glow.ZIndex = 1
-                    glow.AlwaysOnTop = false
-                    glow.Parent = humanoidRootPart
-                    local fill = Instance.new("CylinderHandleAdornment")
-                    fill.Name = "AutoParryCircleFill"
-                    fill.Height = 0.01
-                    fill.Adornee = humanoidRootPart
-                    fill.ZIndex = 0
-                    fill.AlwaysOnTop = false
-                    fill.Parent = humanoidRootPart
-                    _G.MX.State.AutoParryAdornment = ring
-                    _G.MX.State.AutoParryGlow = glow
-                    _G.MX.State.AutoParryFill = fill
-                    _G.MX.State.AutoParryColor = Color3.fromRGB(255, 255, 255)
-                end
-                local glow, fill = _G.MX.State.AutoParryGlow, _G.MX.State.AutoParryFill
-
-                local parryRadius = _G.MX.ParryConfig.ParryRadius
-                local now = os.clock()
-                local pulse = 0.5 + 0.5 * math.sin(now * 2.2)
-                local target
-                if _G.MX.State.ParryCooldown then
-                    target = Color3.fromRGB(255, 150, 40)
-                elseif _G.MX.ParryConfig.ParryAggressive then
-                    target = Color3.fromRGB(255, 70, 90)
-                else
-                    target = Color3.fromRGB(120, 200, 255)
-                end
-                local col = _G.MX.State.AutoParryColor:Lerp(target, 0.12)
-                _G.MX.State.AutoParryColor = col
-                local base = CFrame.new(0, -3, 0) * CFrame.Angles(math.rad(90), 0, 0)
-                ring.Radius = parryRadius
-                ring.InnerRadius = math.max(0.1, parryRadius - 0.22)
-                ring.CFrame = base
-                ring.Color3 = col
-                ring.Transparency = 0.18 + 0.12 * pulse
-                glow.Radius = parryRadius + 0.55
-                glow.InnerRadius = math.max(0.1, parryRadius - 0.55)
-                glow.CFrame = base
-                glow.Color3 = col
-                glow.Transparency = 0.82 - 0.1 * pulse
-                fill.Radius = parryRadius
-                fill.InnerRadius = 0
-                fill.CFrame = base
-                fill.Color3 = col
-                fill.Transparency = 0.94
-            elseif _G.MX.State.AutoParryAdornment then
-                for _, k in ipairs({"AutoParryAdornment", "AutoParryGlow", "AutoParryFill"}) do
-                    if _G.MX.State[k] then _G.MX.State[k]:Destroy() _G.MX.State[k] = nil end
-                end
-            end
-        elseif _G.MX.State.AutoParryAdornment then
-            for _, k in ipairs({"AutoParryAdornment", "AutoParryGlow", "AutoParryFill"}) do
-                if _G.MX.State[k] then _G.MX.State[k]:Destroy() _G.MX.State[k] = nil end
-            end
-        end
-
         if _G.MX.CameraFOV.Enabled then
             currentCamera.FieldOfView = _G.MX.CameraFOV.Value
         end
@@ -4657,24 +4425,6 @@ do
 
             if humanoid and GetRole() == "Killer" and humanoid.WalkSpeed < 16 then
                 humanoid.WalkSpeed = 16
-            end
-        end
-
-        if _G.MX.SurvivorNoSlowdown and os.clock() < (_G.MX.SlowUntil or 0) then
-            local character = localPlayer.Character
-            local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-
-            if humanoid and GetRole() ~= "Killer" and not character:GetAttribute("Trapped") and not character:GetAttribute("IsCarried") and not character:GetAttribute("Knocked") then
-                local wanted = 10
-                if character:GetAttribute("Crouching") == true then
-                    wanted = 6
-                elseif character:GetAttribute("Sprinting") == true then
-                    wanted = 17
-                end
-                wanted = wanted * (tonumber(character:GetAttribute("walkboost")) or 1)
-                if humanoid.WalkSpeed > 0 and humanoid.WalkSpeed < wanted then
-                    humanoid.WalkSpeed = wanted
-                end
             end
         end
 
@@ -5011,6 +4761,37 @@ do
                 end
             end
         end
+
+        local meter = v6:FindFirstChild("Meter")
+        if arg.bar then
+            if not meter then
+                meter = Instance.new("Frame")
+                meter.Name = "Meter"
+                meter.AnchorPoint = Vector2.new(0.5, 0)
+                meter.Position = UDim2.new(0.5, 0, 1, 2)
+                meter.Size = UDim2.fromOffset(72, 5)
+                meter.BackgroundColor3 = Color3.fromRGB(12, 12, 16)
+                meter.BackgroundTransparency = 0.25
+                meter.BorderSizePixel = 0
+                meter.Parent = v6
+                local meterCorner = Instance.new("UICorner")
+                meterCorner.CornerRadius = UDim.new(1, 0)
+                meterCorner.Parent = meter
+                local fill = Instance.new("Frame")
+                fill.Name = "Fill"
+                fill.BorderSizePixel = 0
+                fill.Size = UDim2.fromScale(0, 1)
+                fill.Parent = meter
+                local fillCorner = Instance.new("UICorner")
+                fillCorner.CornerRadius = UDim.new(1, 0)
+                fillCorner.Parent = fill
+            end
+            local fill = meter:FindFirstChild("Fill")
+            fill.BackgroundColor3 = arg.barColor or arg.color or Color3.new(1, 1, 1)
+            fill.Size = UDim2.fromScale(math.clamp(arg.bar, 0, 1), 1)
+        elseif meter then
+            meter:Destroy()
+        end
     end
 
     local function fn29()
@@ -5092,8 +4873,12 @@ do
             return
         end
 
-        _G.MX.FakePerks.qrConnection = MXTrack(arg:GetAttributeChangedSignal("isvaulting"):Connect(function()
-            if arg:GetAttribute("isvaulting") == true then
+        local busy = arg:FindFirstChild("CheckInterractable") or arg:WaitForChild("CheckInterractable", 5)
+        if not busy then
+            return
+        end
+        _G.MX.FakePerks.qrConnection = MXTrack(busy:GetAttributeChangedSignal("isVaulting"):Connect(function()
+            if busy:GetAttribute("isVaulting") == true then
                 task.spawn(function()
                     task.wait(0.05)
                     local v5 = fn30(arg)
@@ -5104,7 +4889,7 @@ do
                         v6 = fn30(arg)
                     end
 
-                    if not v6 and arg:GetAttribute("isvaulting") == true then
+                    if not v6 and busy:GetAttribute("isVaulting") == true then
                         fn31(arg)
                     end
                 end)
@@ -6020,30 +5805,58 @@ do
                     local billboardGui = Instance.new("BillboardGui")
                     v5 = billboardGui
                     billboardGui.Name = "KillerWarn"
-                    billboardGui.Size = UDim2.new(0, 30, 0, 30)
+                    billboardGui.Size = UDim2.fromOffset(46, 46)
                     billboardGui.AlwaysOnTop = true
-                    billboardGui.StudsOffset = Vector3.new(0, 4, 0)
+                    billboardGui.StudsOffset = Vector3.new(0, 4.4, 0)
                     billboardGui.Parent = humanoidRootPart
+
+                    local badge = Instance.new("Frame")
+                    badge.Name = "Badge"
+                    badge.AnchorPoint = Vector2.new(0.5, 0.5)
+                    badge.Position = UDim2.fromScale(0.5, 0.5)
+                    badge.Size = UDim2.fromOffset(28, 28)
+                    badge.Rotation = 45
+                    badge.BackgroundColor3 = Color3.fromRGB(14, 14, 18)
+                    badge.BackgroundTransparency = 0.15
+                    badge.BorderSizePixel = 0
+                    badge.Parent = billboardGui
+
+                    local corner = Instance.new("UICorner")
+                    corner.CornerRadius = UDim.new(0, 7)
+                    corner.Parent = badge
+
+                    local stroke = Instance.new("UIStroke")
+                    stroke.Name = "Stroke"
+                    stroke.Thickness = 2.5
+                    stroke.Parent = badge
+
+                    local scale = Instance.new("UIScale")
+                    scale.Parent = badge
+
                     local textLabel = Instance.new("TextLabel")
                     textLabel.Name = "WarnText"
-                    textLabel.Size = UDim2.new(1, 0, 1, 0)
+                    textLabel.AnchorPoint = Vector2.new(0.5, 0.5)
+                    textLabel.Position = UDim2.fromScale(0.5, 0.5)
+                    textLabel.Size = UDim2.fromOffset(28, 28)
+                    textLabel.Rotation = -45
                     textLabel.BackgroundTransparency = 1
-                    textLabel.TextScaled = true
-                    textLabel.TextStrokeTransparency = 0
                     textLabel.Font = Enum.Font.GothamBlack
-                    textLabel.Parent = billboardGui
+                    textLabel.TextSize = 20
+                    textLabel.Parent = badge
                 end
 
-                local warnText = v5:FindFirstChild("WarnText")
+                local badge = v5:FindFirstChild("Badge")
+                local warnText = badge and badge:FindFirstChild("WarnText")
+                local stroke = badge and badge:FindFirstChild("Stroke")
+                local scale = badge and badge:FindFirstChildOfClass("UIScale")
 
                 if warnText then
-                    if huge <= 40 then
-                        warnText.Text = "!!"
-                        warnText.TextColor3 = Color3.fromRGB(255, 0, 0)
-                    else
-                        warnText.Text = "!"
-                        warnText.TextColor3 = Color3.fromRGB(255, 255, 0)
-                    end
+                    local close = huge <= 40
+                    local tone = close and Color3.fromRGB(255, 70, 80) or Color3.fromRGB(255, 200, 60)
+                    warnText.Text = close and "!!" or "!"
+                    warnText.TextColor3 = tone
+                    stroke.Color = tone
+                    scale.Scale = close and 1.12 or 1
                 end
             elseif killerWarn then
                 killerWarn:Destroy()
@@ -6225,6 +6038,12 @@ do
                             tbl8.color = killer2
                             tbl8.icon = v22
                             tbl8.offsetY = 4
+                            local hum = character2:FindFirstChildOfClass("Humanoid")
+                            if hum and hum.MaxHealth > 0 then
+                                local ratio = hum.Health / hum.MaxHealth
+                                tbl8.bar = ratio
+                                tbl8.barColor = Color3.fromRGB(255, 60, 60):Lerp(Color3.fromRGB(70, 255, 110), ratio)
+                            end
                             v27(character2, str, tbl8)
                         end
                     else
@@ -6359,6 +6178,8 @@ do
                                 name = "GEN",
                                 infoRich = string.format("<font color=\"%s\">%s</font>", "#FF8000", str),
                                 color = generator2,
+                                bar = v5 / 100,
+                                barColor = Color3.fromRGB(255, 190, 40):Lerp(Color3.fromRGB(60, 255, 190), math.clamp(v5 / 100, 0, 1)),
                                 icon = nil,
                                 offsetY = n4,
                                 noSeparator = true,
@@ -7627,44 +7448,44 @@ do
     end
 
     local function fn67(arg)
-        local humanoidRootPart = arg:FindFirstChild("HumanoidRootPart")
-        if not humanoidRootPart then
+        local oldLabel = arg:FindFirstChild("StunLabel")
+
+        if oldLabel then
+            oldLabel:Destroy()
+        end
+
+        CreateModernESP(arg, "StunLabel", {
+            name = "⚠ STUNNED",
+            color = Color3.fromRGB(255, 70, 80),
+            offsetY = 4,
+        })
+
+        local billboardGui = arg:FindFirstChild("StunLabel")
+
+        if not billboardGui then
             return nil
         end
-        local stunRingUI = humanoidRootPart:FindFirstChild("StunRingUI")
 
-        if stunRingUI then
-            stunRingUI:Destroy()
-        end
-
-        local billboardGui = Instance.new("BillboardGui")
-        billboardGui.Name = "StunRingUI"
-        billboardGui.Adornee = humanoidRootPart
-        billboardGui.AlwaysOnTop = true
-        billboardGui.Size = UDim2.new(0, 40, 0, 40)
-        billboardGui.StudsOffsetWorldSpace = Vector3.new(0, 4.5, 0)
-        billboardGui.ResetOnSpawn = false
-        billboardGui.LightInfluence = 0
-        billboardGui.Parent = humanoidRootPart
-        local imageLabel = Instance.new("ImageLabel", billboardGui)
-        imageLabel.Size = UDim2.new(1, 0, 1, 0)
-        imageLabel.Position = UDim2.new(0, 0, 0, 0)
-        imageLabel.BackgroundTransparency = 1
-        imageLabel.Image = "rbxassetid://129594563448607"
-        imageLabel.ScaleType = Enum.ScaleType.Fit
+        billboardGui.SizeOffset = Vector2.new(0, 1.3)
         billboardGui.Enabled = false
 
         return billboardGui, task.spawn(function()
-            local n2 = 0
-            local currentCamera2 = workspace.CurrentCamera
-
-            while billboardGui and billboardGui.Parent do
+            while billboardGui.Parent do
                 if billboardGui.Enabled then
-                    local rotation = (n2 + 6) % 360
-                    n2 = rotation
-                    imageLabel.Rotation = rotation
-                    local n3 = math.clamp(math.floor(600 / (currentCamera2.CFrame.Position - humanoidRootPart.Position).Magnitude), 22, 44)
-                    billboardGui.Size = UDim2.new(0, n3, 0, n3)
+                    local ownBox = billboardGui:FindFirstChild("Box")
+                    local ownScale = ownBox and ownBox:FindFirstChild("DistScale")
+
+                    for _, sibling in ipairs(arg:GetChildren()) do
+                        if sibling ~= billboardGui and sibling:IsA("BillboardGui") then
+                            local box = sibling:FindFirstChild("Box")
+                            local siblingScale = box and box:FindFirstChild("DistScale")
+
+                            if siblingScale and ownScale then
+                                ownScale.Scale = siblingScale.Scale
+                                break
+                            end
+                        end
+                    end
                 end
 
                 task.wait(0.1)
@@ -7862,7 +7683,7 @@ do
             elseif n2 == 7 then
                 humanoidRootPart = v10.Character:FindFirstChild("HumanoidRootPart")
 
-                if humanoidRootPart and not humanoidRootPart:FindFirstChild("StunRingUI") then
+                if humanoidRootPart and not v10.Character:FindFirstChild("StunLabel") then
                     n2 = 8
                 else
                     n2 = 5
@@ -7919,7 +7740,6 @@ do
     CameraCard = buildSection(M_Page, "Camera Settings", "camera")
     StreamerCard = buildSection(M_Page, "Streamer Mode", "eye-off")
     UtilityCard = buildSection(M_Page, "Players Utility", "user-cog")
-    PumpkinCard = buildSection(S_Page, "Pumpkin", "ghost")
     CrosshairBox = buildSection(M_Page, "Crosshair", "crosshair")
 
     GenCard = buildSection(S_Page, "Generator", "cpu")
@@ -7927,7 +7747,7 @@ do
     AbilityCard = buildSection(S_Page, "Survivor Ability", "flame")
     FakePerksCard = buildSection(S_Page, "Fake Perks", "star")
     SurvivorHealCard = buildSection(S_Page, "Heal", "heart-pulse")
-    PistolSection = buildSection(S_Page, "TOF", "target")
+    PistolSection = buildSection(S_Page, "TOF", "crosshair")
 
     KillerAimbotCard = buildSection(K_Page, "Melee Aimbot", "swords")
     VeilCard = buildSection(K_Page, "Silent Aim Killer", "scan-line")
@@ -7962,102 +7782,12 @@ do
         _G.MX.Speed.Enabled = enabled
     end, {Flag = "SpeedBoost"})
 
-    do
-        local slowEvents = {}
-        local disabled = {}
-        local function collectSlowEvents()
-            local mech = ReplicatedStorage:FindFirstChild("Remotes")
-            mech = mech and mech:FindFirstChild("Mechanics")
-            if not mech then
-                return
-            end
-            local serverSlow = mech:FindFirstChild("Slowserver")
-            local localSlow = mech:FindFirstChild("Slow")
-            slowEvents = {}
-            if serverSlow and serverSlow:IsA("RemoteEvent") then
-                slowEvents[#slowEvents + 1] = serverSlow.OnClientEvent
-            end
-            if localSlow and localSlow:IsA("BindableEvent") then
-                slowEvents[#slowEvents + 1] = localSlow.Event
-            end
-        end
+    MovementCard:AddSlider("Speed", 1, 10, 3, function(percent)
+        _G.MX.Speed.Percent = percent
+    end, {Increment = 1, Flag = "SpeedBoostPercent"})
 
-        local function setSlowHandlers(block)
-            if type(getconnections) ~= "function" then
-                return
-            end
-            for _, signal in ipairs(slowEvents) do
-                local ok, list = pcall(getconnections, signal)
-                if ok and type(list) == "table" then
-                    for _, conn in ipairs(list) do
-                        if block and not disabled[conn] then
-                            if pcall(function() conn:Disable() end) then
-                                disabled[conn] = true
-                            end
-                        elseif not block and disabled[conn] then
-                            pcall(function() conn:Enable() end)
-                            disabled[conn] = nil
-                        end
-                    end
-                end
-            end
-        end
 
-        local noteConns = {}
-        local function watchSlow()
-            for _, c in ipairs(noteConns) do
-                pcall(function() c:Disconnect() end)
-            end
-            noteConns = {}
-            collectSlowEvents()
-            for _, signal in ipairs(slowEvents) do
-                local okc, conn = pcall(function()
-                    return signal:Connect(function(speed, duration)
-                        if _G.MX.SurvivorNoSlowdown then
-                            _G.MX.SlowUntil = os.clock() + (tonumber(duration) or 1) + 0.3
-                        end
-                    end)
-                end)
-                if okc and conn then
-                    noteConns[#noteConns + 1] = conn
-                end
-            end
-        end
-
-        task.spawn(function()
-            while not lib.API.Unloaded do
-                if _G.MX.SurvivorNoSlowdown then
-                    if #slowEvents == 0 then
-                        watchSlow()
-                    end
-                    setSlowHandlers(true)
-                end
-                task.wait(1)
-            end
-        end)
-        lib.API.Track(function()
-            setSlowHandlers(false)
-            for _, c in ipairs(noteConns) do
-                pcall(function() c:Disconnect() end)
-            end
-        end)
-
-        MovementCard:AddToggle("No Slowdown", false, function(on)
-            _G.MX.SurvivorNoSlowdown = on
-            if on then
-                watchSlow()
-                setSlowHandlers(true)
-            else
-                _G.MX.SlowUntil = 0
-                setSlowHandlers(false)
-            end
-        end, {Flag = "SurvivorNoSlowdown"})
-    end
-
-    MovementCard:AddSlider("SpeedAmount", 0.1, 1.5, 0.1, function(value)
-        _G.MX.Speed.Value = value
-    end, {Increment = 0.1, Flag = "SpeedAmount"})
-
+    UserCard = buildSection(M_Page, "Custom User", "contact")
 
     local ExtraCard = buildSection(M_Page, "Emote", "smile")
     MX.run("Emote", {ExtraCard = ExtraCard, lib = lib, localPlayer = localPlayer})
@@ -8327,7 +8057,6 @@ do
         return W
     end)()
 
-MX.run("Pumpkin", {CollectionService = CollectionService, PumpkinCard = PumpkinCard, ReplicatedStorage = ReplicatedStorage, localPlayer = localPlayer})
 
     CrosshairBox:AddToggle("Enable Crosshair", false, function(enabled)
         _G.MX.Crosshair.Enabled = enabled
@@ -8601,7 +8330,7 @@ MX.run("Pumpkin", {CollectionService = CollectionService, PumpkinCard = PumpkinC
 
 MX.run("AutoDisarm", {CollectionService = CollectionService, GetRole = function(...) return GetRole(...) end, ReplicatedStorage = ReplicatedStorage, TrapCard = TrapCard, lib = lib, localPlayer = localPlayer})
 
-    GenCard:AddDropdown("Mode", {"Legit", "Normal", "Random"}, false, function(skillCheckMode)
+    GenCard:AddDropdown("Mode", {"Perfect", "Normal", "Instant"}, false, function(skillCheckMode)
         _G.MX.Auto.SkillCheckMode = skillCheckMode
         _G.MX.State.RandomMode_IsNormal = false
     end, {Flag = "SkillCheckMode"})
@@ -8622,7 +8351,9 @@ local v3 = AbilityCard:AddToggle("No Fall Damage", false, function(arg)
     setNoFall(arg)
 end, {Flag = "NoFallDamage"})
 
-MX.run("Heal", {CollectionService = CollectionService, Players = Players, ReplicatedStorage = ReplicatedStorage, SurvivorHealCard = SurvivorHealCard, localPlayer = localPlayer})
+MX.run("Extras", {Players = Players, ReplicatedStorage = ReplicatedStorage, localPlayer = localPlayer, FakePerksCard = FakePerksCard, UserCard = UserCard})
+
+MX.run("Heal", {CollectionService = CollectionService, Players = Players, ReplicatedStorage = ReplicatedStorage, RunService = RunService, SurvivorHealCard = SurvivorHealCard, localPlayer = localPlayer})
 
 local v17 = KillerAimbotCard:AddToggle("Melee Aimbot", false, function(killerAimbotEnabled)
     _G.MX.Config.Killer_Aimbot_Enabled = killerAimbotEnabled
@@ -8678,16 +8409,13 @@ end, {Flag = "NoSlowdown"})
 MX.run("Perks", {K_Page = K_Page, ReplicatedStorage = ReplicatedStorage, S_Page = S_Page, localPlayer = localPlayer})
 
 do
-    local PS = S_Page:CreateSection("Auto Parry", "swords")
+    local PS = S_Page:CreateSection("Auto Parry", "sword")
     PS:AddToggle("Auto Parry", false, function(on)
         local cfg = _G.MX.ParryConfig
         cfg.AutoParry = on
         _G.MX.AutoParryCustom.IsActive = on
     end, {Flag = "AutoParry"})
-    PS:AddToggle("Aggressive Mode", false, function(on)
-        _G.MX.ParryConfig.ParryAggressive = on
-    end, {Flag = "AutoParryAggressive"})
-    PS:AddSlider("Parry Radius", 5, 25, 15, function(value)
+    PS:AddSlider("Parry Radius", 5, 25, 10, function(value)
         _G.MX.ParryConfig.ParryRadius = value
     end, {Increment = 1, Flag = "AutoParryRadius"})
 end
@@ -8811,6 +8539,9 @@ EspMasterCard:AddCheckbox("ESP Hook Count", false, function(hookCount)
 end, {Flag = "EspHookCount"})
 
 MX.run("KillerESP", {EspMasterCard = EspMasterCard, Players = Players, RunService = RunService, lib = lib, localPlayer = localPlayer})
+
+MX.run("LowGfx", {RunService = RunService, lib = lib})
+MX.run("ParryZone", {Players = Players, RunService = RunService, localPlayer = localPlayer})
 local v46 = EspPage:CreateSection("World Effects", "flashlight")
 PerfCard = v46
 
@@ -8903,7 +8634,7 @@ local function RefreshStaticESP(needScan)
     end)
 end
 
-MapCard:AddCheckbox("Generator ESP", false, function(generator)
+MapCard:AddCheckbox("Generator ESP", true, function(generator)
     _G.MX.ESPConfig.Generator = generator
 
     if _G.MX.ESPConfig.Master then
@@ -8982,13 +8713,6 @@ MapCard:AddCheckbox("SCP ESP", false, function(scp)
         end
     end
 end, {Flag = "EspScp"})
-
-MapCard:AddCheckbox("Pumpkin ESP", false, function(on)
-    _G.MX.WantPumpkinESP = on
-    if _G.MX.SetPumpkinESP then
-        _G.MX.SetPumpkinESP(on)
-    end
-end, {Flag = "PumpkinESP"})
 
 MapCard:AddCheckbox("Trap ESP", false, function(on)
     _G.MX.WantTrapESP = on
